@@ -1105,6 +1105,21 @@ p {
   color: var(--muted);
 }
 
+.sign-warning {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--accent-text);
+}
+
+.sign-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
 .kind {
   padding: 0 7px;
   border-radius: 999px;

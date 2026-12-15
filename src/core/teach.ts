@@ -11,6 +11,50 @@ import type { Frame, Sign, SignKind } from './types';
 /** Fewest frames with visible hands for a take to be usable. */
 export const MIN_TAKE_FRAMES = 8;
 
+/** Longest a take can last, in ms. A take normally ends sooner, when the sign is done (see takeDone). */
+export const MAX_TAKE_MS = 4000;
+/** Hands out of view this long after signing: the take is over. */
+const TAKE_END_HIDDEN_MS = 300;
+/** Hands still this long after moving: the take is over. */
+const TAKE_END_STILL_MS = 1200;
+/** Speeds (hand sizes per second) that count as moving and as still for ending a take. */
+const TAKE_MOVING = 1.2;
+const TAKE_STILL = 0.6;
+
+/**
+ * Decides when a take is complete, so a sign is never cut off by a fixed
+ * recording time: the take ends when the hands go down out of view, or stay
+ * still for a moment after having moved, or at the latest after MAX_TAKE_MS.
+ */
+export function takeDone(frames: Frame[], maxMs = MAX_TAKE_MS): boolean {
+  if (frames.length < 2) return false;
+  const now = frames[frames.length - 1]!.t;
+  if (now - frames[0]!.t >= maxMs) return true;
+  const firstShown = frames.findIndex(hasHands);
+  if (firstShown === -1) return false;
+  const shown = frames.slice(firstShown);
+  if (shown.filter(hasHands).length < MIN_TAKE_FRAMES) return false;
+  // Lowered: no hands for a short while.
+  const lastShown = [...shown].reverse().find(hasHands)!;
+  if (now - lastShown.t >= TAKE_END_HIDDEN_MS) return true;
+  // Still after moving.
+  const speeds = shown.slice(1).map((f, i) => ({ t: f.t, v: motionBetween(shown[i]!, f) }));
+  const moved = speeds.some((s) => s.v > TAKE_MOVING);
+  const recent = speeds.filter((s) => now - s.t <= TAKE_END_STILL_MS);
+  const stillFor = recent.length > 0 && now - shown[0]!.t > TAKE_END_STILL_MS && recent.every((s) => s.v < TAKE_STILL);
+  return moved && stillFor;
+}
+
+/** True when a take ended at the time limit while the hands were still moving: the sign was probably cut off. */
+export function takeCutOff(frames: Frame[], maxMs = MAX_TAKE_MS): boolean {
+  if (frames.length < 4) return false;
+  const now = frames[frames.length - 1]!.t;
+  if (now - frames[0]!.t < maxMs - 50) return false;
+  const tail = frames.slice(-4);
+  if (!tail.every(hasHands)) return false;
+  return tail.slice(1).some((f, i) => motionBetween(tail[i]!, f) > TAKE_MOVING);
+}
+
 export { trimEmpty, trimEntryExit } from './sequence';
 
 /**

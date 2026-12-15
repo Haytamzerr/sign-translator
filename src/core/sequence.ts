@@ -186,3 +186,20 @@ export function trimEntryExit(frames: Frame[]): Frame[] {
   return core.filter(hasHands).length >= MIN_CORE_FRAMES ? core : shown;
 }
 
+/** Speed (hand sizes per second) at the very end of a recording that means the sign was still going on. */
+const CUT_SPEED = 1.2;
+
+/**
+ * True when a recording stops while the hand is still moving, and not because
+ * it is leaving the view: the sign was cut off by the end of the recording.
+ * Such a take holds only part of a sign, and part of a sign (often just the
+ * hand getting into position) looks like the start of many other signs.
+ */
+export function endsMidMovement(frames: Frame[]): boolean {
+  const shown = frames.filter(hasHands);
+  if (shown.length < 4) return false;
+  const last = shown[shown.length - 1]!;
+  const y = wristY(last);
+  if (y !== null && y > BOTTOM_ZONE) return false;
+  return motionBetween(shown[shown.length - 2]!, last) > CUT_SPEED;
+}

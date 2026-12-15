@@ -7,7 +7,8 @@
  */
 
 import { frameShapeDistance, hasHands, mirrorFrame } from './features';
-import { dtw, toSequence, type SeqStep } from './sequence';
+import { dtw, toSequence, trimEntryExit, trimStill, type SeqStep } from './sequence';
+import { steadySlots } from './sides';
 import type { Candidate, Frame, Sign, SignKind } from './types';
 
 export interface RecognizerOptions {
@@ -47,6 +48,47 @@ interface Template {
   sign: Sign;
   sample: number;
   seq: SeqStep[];
+  /** How long the movement lasts, in ms. */
+  ms: number;
+  /** Made from the mirror image of the example (the other hand). */
+  mirrored: boolean;
+}
+
+/**
+ * A movement can only be a sign if it lasts between these shares of that
+ * sign's examples. Comparison stretches both to the same length, so without
+ * this check a short twitch could look like a long sign.
+ */
+const DURATION_RANGE: [number, number] = [0.4, 2.5];
+/** A moving sign's threshold: this many times the typical distance between its own examples. */
+const TYPICAL_FACTOR = 2;
+/** An example this many times further from the others than is typical is a failed take. */
+const OUTLIER_FACTOR = 2;
+/** An example shorter than this share of the typical one stopped too early: a failed take. */
+const SHORT_TAKE = 0.5;
+
+function duration(frames: Frame[]): number {
+  return frames.length > 1 ? frames[frames.length - 1]!.t - frames[0]!.t : 0;
+}
+
+function median(values: number[]): number {
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid]! : (v[mid - 1]! + v[mid]!) / 2;
+}
+
+/** Below this speed (hand sizes per second) the hand counts as waiting, not signing. */
+const CORE_STILL_SPEED = 0.9;
+
+/**
+ * The part of a movement that is the sign itself: without the hand rising
+ * into view, dropping out of view, or waiting still before and after. Every
+ * movement starts and ends like that, so an example that kept those parts
+ * would look a little like everything. Examples and live movements are cut
+ * the same way, so they are compared like for like.
+ */
+export function signCore(frames: Frame[]): Frame[] {
+  return trimStill(trimEntryExit(frames.filter(hasHands)), CORE_STILL_SPEED);
 }
 
 /** Picks evenly spaced frames from the middle 60% of a still example. */
@@ -64,6 +106,8 @@ export class Recognizer {
   private prototypes: Prototype[] = [];
   private templates: Template[] = [];
   private thresholds = new Map<string, number>();
+  /** For each moving sign, the typical distance between two of its examples. */
+  private spread = new Map<string, number>();
   private signs: Sign[] = [];
   /** Real recordings of other signs (see core/learn/background.ts). */
   private backgroundSeqs: SeqStep[][] = [];
@@ -105,19 +149,50 @@ export class Recognizer {
     this.signs = signs;
     this.prototypes = [];
     this.templates = [];
+    this.spread.clear();
     for (const sign of signs) {
-      sign.samples.forEach((sample, index) => {
+      sign.samples.forEach((stored, index) => {
+        // Signs taught before the side fix may have the hand jumping between slots.
+        const sample = steadySlots(stored);
         const variants = this.options.eitherHand ? [sample, sample.map(mirrorFrame)] : [sample];
         for (const v of variants) {
           if (sign.kind === 'static') {
             for (const frame of staticKeyFrames(v)) this.prototypes.push({ sign, sample: index, frame });
           } else if (v.some(hasHands)) {
-            this.templates.push({ sign, sample: index, seq: toSequence(v.filter(hasHands)) });
+            const c = signCore(v);
+            const core = c.length >= 4 ? c : v.filter(hasHands);
+            this.templates.push({ sign, sample: index, seq: toSequence(core), ms: duration(core), mirrored: v !== sample });
           }
         }
       });
+      if (sign.kind === 'dynamic') this.checkTakes(sign);
     }
     this.calibrate();
+  }
+
+  /**
+   * Measures how much a moving sign's examples differ from each other, and
+   * leaves out failed takes: one much further from the others than is
+   * typical (a different movement), or much shorter (stopped too early).
+   */
+  private checkTakes(sign: Sign): void {
+    const own = this.templates.filter((t) => t.sign.id === sign.id && !t.mirrored);
+    const nearest = own.map((a) => {
+      let best = Infinity;
+      for (const b of own) if (b.sample !== a.sample) best = Math.min(best, dtw(a.seq, b.seq));
+      return best;
+    });
+    const finite = nearest.filter((d) => d < Infinity);
+    if (!finite.length) return;
+    const typical = median(finite);
+    this.spread.set(sign.id, typical);
+    const far = Math.max(typical * OUTLIER_FACTOR, typical + THRESHOLDS.dynamic.min);
+    const typicalMs = median(own.map((t) => t.ms));
+    const failed = new Set(own.filter((t, i) => nearest[i]! > far || t.ms < typicalMs * SHORT_TAKE).map((t) => t.sample));
+    // Keep at least two examples.
+    if (failed.size && own.length - failed.size >= 2) {
+      this.templates = this.templates.filter((t) => t.sign.id !== sign.id || !failed.has(t.sample));
+    }
   }
 
   /** The acceptance threshold for a sign, including the sensitivity setting. */
@@ -129,6 +204,9 @@ export class Recognizer {
    * Automatic calibration. For each sign we check how different its own
    * examples are from each other ("leave one out"). A sign you perform very
    * consistently gets a strict threshold; a looser sign gets a wider one.
+   *
+   * For a moving sign the typical difference is used, not the largest: one
+   * failed take would otherwise make the sign accept almost any movement.
    */
   private calibrate(): void {
     this.thresholds.clear();
@@ -138,23 +216,20 @@ export class Recognizer {
         this.thresholds.set(sign.id, limits.initial);
         continue;
       }
-      let worst = 0;
+      let value: number;
       if (sign.kind === 'static') {
+        let worst = 0;
         const own = this.prototypes.filter((p) => p.sign.id === sign.id);
         for (const p of own) {
           let best = Infinity;
           for (const q of own) if (q.sample !== p.sample) best = Math.min(best, frameShapeDistance(p.frame, q.frame));
           if (best < Infinity) worst = Math.max(worst, best);
         }
+        value = worst * 1.6 + limits.min * 0.5;
       } else {
-        const own = this.templates.filter((t) => t.sign.id === sign.id);
-        for (const a of own) {
-          let best = Infinity;
-          for (const b of own) if (b.sample !== a.sample) best = Math.min(best, dtw(a.seq, b.seq));
-          if (best < Infinity) worst = Math.max(worst, best);
-        }
+        const typical = this.spread.get(sign.id);
+        value = typical === undefined ? limits.initial : typical * TYPICAL_FACTOR + limits.min * 0.5;
       }
-      const value = worst * 1.6 + limits.min * 0.5;
       this.thresholds.set(sign.id, Math.min(limits.max, Math.max(limits.min, value)));
     }
     this.applyBackground();
@@ -212,11 +287,15 @@ export class Recognizer {
 
   /** Recognizes a moving sign from a segment of frames. */
   classifyDynamic(frames: Frame[]): Candidate[] {
-    const withHands = frames.filter(hasHands);
+    const withHands = signCore(frames);
     if (withHands.length < 4 || this.templates.length === 0) return [];
     const seq = toSequence(withHands);
+    const ms = duration(withHands);
     const best = new Map<string, { sign: Sign; distance: number }>();
     for (const t of this.templates) {
+      // Much shorter or much longer than this example: not the same sign.
+      const stretch = t.ms > 0 ? ms / t.ms : 1;
+      if (stretch < DURATION_RANGE[0] || stretch > DURATION_RANGE[1]) continue;
       const d = dtw(seq, t.seq);
       const cur = best.get(t.sign.id);
       if (!cur || d < cur.distance) best.set(t.sign.id, { sign: t.sign, distance: d });

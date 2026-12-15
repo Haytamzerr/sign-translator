@@ -2,11 +2,16 @@
  * Teach mode: record a few takes of a sign, check them, save them.
  *
  * Flow: form -> recording (countdown, then each take) -> review -> saved.
+ *
+ * A take has no fixed length: it ends when the sign is done (hands lowered,
+ * or still for a moment), so a slow sign is never cut off. A take that still
+ * reaches the time limit while the hands move is marked "cut off" and left
+ * out: half a sign looks like the start of many other signs.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { newId } from '../core/storage';
-import { detectKind, findConflicts, MIN_TAKE_FRAMES, prepareTake, trimEmpty } from '../core/teach';
+import { detectKind, findConflicts, MAX_TAKE_MS, MIN_TAKE_FRAMES, prepareTake, takeCutOff, takeDone, trimEmpty } from '../core/teach';
 import type { Frame, Sign, SignKind } from '../core/types';
 import type { Translate } from '../i18n/strings';
 import type { EngineSnapshot, SignEngine } from '../state/engine';
@@ -17,6 +22,9 @@ import { SignThumb } from './SignThumb';
 import type { TeachOverlay } from './Stage';
 
 type Phase = 'form' | 'recording' | 'review';
+
+/** A recorded take, or why it cannot be used. */
+type Take = { frames: Frame[]; problem: null } | { frames: null; problem: 'noHands' | 'cut' };
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -47,9 +55,8 @@ export function TeachPanel({
   const [label, setLabel] = useState(target?.label ?? '');
   const [category, setCategory] = useState(target?.category ?? '');
   const [takeCount, setTakeCount] = useState(5);
-  const [durationMs, setDurationMs] = useState(2000);
   const [phase, setPhase] = useState<Phase>('form');
-  const [takes, setTakes] = useState<(Frame[] | null)[]>([]);
+  const [takes, setTakes] = useState<Take[]>([]);
   const [kindOverride, setKindOverride] = useState<SignKind | null>(null);
   const [error, setError] = useState('');
   const cancelled = useRef(false);
@@ -71,24 +78,31 @@ export function TeachPanel({
     [engine, setOverlay],
   );
 
-  /** Countdown, then collect frames for `durationMs`. Returns null if no hands were seen. */
-  async function recordTake(take: number, total: number, countdown: number): Promise<Frame[] | null> {
+  /** Countdown, then collect frames until the sign is done (see takeDone). */
+  async function recordTake(take: number, total: number, countdown: number): Promise<Take> {
+    const noHands: Take = { frames: null, problem: 'noHands' };
     for (let c = countdown; c > 0; c--) {
-      if (cancelled.current) return null;
+      if (cancelled.current) return noHands;
       setOverlay({ phase: 'countdown', count: c, progress: 0, take, total });
       await wait(700);
     }
     const frames: Frame[] = [];
-    const stop = engine.onFrame((f) => frames.push(f));
+    let done = false;
+    const stop = engine.onFrame((f) => {
+      if (done) return;
+      frames.push(f);
+      done = takeDone(frames);
+    });
     const start = performance.now();
-    while (performance.now() - start < durationMs && !cancelled.current) {
-      setOverlay({ phase: 'recording', count: 0, progress: (performance.now() - start) / durationMs, take, total });
+    while (!done && !cancelled.current && performance.now() - start < MAX_TAKE_MS + 500) {
+      setOverlay({ phase: 'recording', count: 0, progress: Math.min(1, (performance.now() - start) / MAX_TAKE_MS), take, total });
       await wait(50);
     }
     stop();
     setOverlay(null);
+    if (takeCutOff(frames)) return { frames: null, problem: 'cut' };
     const trimmed = trimEmpty(frames);
-    return trimmed.filter((f) => f.hands[0] || f.hands[1]).length >= MIN_TAKE_FRAMES ? trimmed : null;
+    return trimmed.filter((f) => f.hands[0] || f.hands[1]).length >= MIN_TAKE_FRAMES ? { frames: trimmed, problem: null } : noHands;
   }
 
   async function startRecording() {
@@ -99,7 +113,7 @@ export function TeachPanel({
     engine.setPaused(true);
     setPhase('recording');
     setKindOverride(null);
-    const result: (Frame[] | null)[] = [];
+    const result: Take[] = [];
     setTakes([]);
     for (let i = 0; i < takeCount && !cancelled.current; i++) {
       const frames = await recordTake(i + 1, takeCount, i === 0 ? 3 : 2);
@@ -128,13 +142,10 @@ export function TeachPanel({
     setPhase(takes.length ? 'review' : 'form');
   }
 
-  const valid = takes.filter((f): f is Frame[] => f !== null);
+  const valid = useMemo(() => takes.flatMap((take) => (take.frames ? [take.frames] : [])), [takes]);
   const detected = target?.kind ?? detectKind(valid);
   const kind = target?.kind ?? kindOverride ?? detected;
-  const samples = useMemo(
-    () => takes.filter((f): f is Frame[] => f !== null).map((f) => prepareTake(f, kind, settings.moveThreshold)),
-    [takes, kind, settings.moveThreshold],
-  );
+  const samples = useMemo(() => valid.map((f) => prepareTake(f, kind, settings.moveThreshold)), [valid, kind, settings.moveThreshold]);
   const conflicts = useMemo(
     () =>
       phase === 'review' && samples.length
@@ -216,14 +227,6 @@ export function TeachPanel({
               onChange={setTakeCount}
             />
           </Field>
-          <Field label={t('teachDuration')}>
-            <Segmented
-              label={t('teachDuration')}
-              value={durationMs}
-              options={[1500, 2000, 3000].map((ms) => ({ value: ms, label: t('seconds', { n: ms / 1000 }) }))}
-              onChange={setDurationMs}
-            />
-          </Field>
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -245,11 +248,13 @@ export function TeachPanel({
 
       {phase !== 'form' && (
         <ul className="takes">
-          {takes.map((frames, i) => (
+          {takes.map(({ frames, problem }, i) => (
             <li key={i} className={frames ? 'is-ok' : 'is-bad'}>
               <span className="take-index">{i + 1}</span>
               {frames ? <SignThumb sample={frames} moving={kind === 'dynamic'} size={44} /> : <IconAlert />}
-              <span className="take-status">{frames ? <IconCheck size={16} /> : t('teachNoHands')}</span>
+              <span className="take-status">
+                {frames ? <IconCheck size={16} /> : problem === 'cut' ? t('teachCutOff') : t('teachNoHands')}
+              </span>
               {phase === 'review' && (
                 <button className="btn btn-small" onClick={() => void redo(i)}>
                   {t('teachRedo')}

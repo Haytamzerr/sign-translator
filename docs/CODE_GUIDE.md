@@ -8,6 +8,7 @@ A reading path through the project, in the order data flows: from camera pixels 
 camera frame
   -> MediaPipe (GPU)      hand + body keypoints          src/core/tracker.ts
   -> normalization        position/size/aspect removed   src/core/features.ts
+  -> steady sides         each hand keeps its slot       src/core/sides.ts
   -> One Euro filter      jitter removed, no lag         src/core/smoothing.ts
   -> decoder              idle / holding / moving        src/core/decoder.ts
   -> recognizers          k-NN, DTW, neural network      src/core/recognizer.ts, sequence.ts, asl/
@@ -59,13 +60,13 @@ When the hands have been down for the chosen pause, the current words become a s
 
 ### Starting the camera
 
-[`src/state/engine.ts`, line 278](../src/state/engine.ts#L278)
+[`src/state/engine.ts`, line 282](../src/state/engine.ts#L282)
 
 Asks the browser for the webcam (getUserMedia) at 640x480 or 1280x720, 30 fps, then loads the hand tracker and starts the loop. Camera errors are translated into clear messages (blocked, missing, busy).
 
 ### One step per camera frame
 
-[`src/state/engine.ts`, line 387](../src/state/engine.ts#L387)
+[`src/state/engine.ts`, line 392](../src/state/engine.ts#L392)
 
 requestVideoFrameCallback fires exactly once per NEW camera frame. Using it instead of a timer means no frame is processed twice and none is waited for.
 
@@ -73,7 +74,7 @@ requestVideoFrameCallback fires exactly once per NEW camera frame. Using it inst
 
 ### The whole pipeline for one frame
 
-[`src/state/engine.ts`, line 444](../src/state/engine.ts#L444)
+[`src/state/engine.ts`, line 450](../src/state/engine.ts#L450)
 
 Read top to bottom: detect hands (and body) -> build normalized features -> smooth -> decoder decides if a sign happened -> words are committed -> skeleton drawn -> speed measured. React only receives a summary 10 times per second.
 
@@ -117,9 +118,17 @@ A hand lost for up to 150 ms (about 4 frames, typically motion blur) is kept at 
 
 > **In class:** Temporal coherence: objects do not vanish between two frames, so short detection failures are filled in from the past.
 
+### Keeping each hand on its side
+
+[`src/core/sides.ts`, line 36](../src/core/sides.ts#L36)
+
+MediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots, and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is; the label decides only for a new hand, or after disagreeing for about 8 frames in a row. Signs saved before this fix are repaired the same way when loaded (steadySlots).
+
+> **In class:** Data association, as in multi-object tracking: detections are matched to existing tracks by distance (greedy nearest neighbor) instead of trusting a label computed again in every frame.
+
 ### Self-repair
 
-[`src/state/engine.ts`, line 420](../src/state/engine.ts#L420)
+[`src/state/engine.ts`, line 425](../src/state/engine.ts#L425)
 
 If 8 frames fail in a row (graphics card reset after sleep, driver problem), the tracker is rebuilt. A second failure within a minute switches to the processor.
 
@@ -135,7 +144,7 @@ Checks the landmarks already found: hand touching the border, hand too small (fa
 
 [`src/core/features.ts`, line 26](../src/core/features.ts#L26)
 
-Each frame has slot 0 (signer's right hand) and slot 1 (left hand). If both hands claim the same side, the more confident one keeps it.
+Each frame has slot 0 (signer's right hand) and slot 1 (left hand). If both hands claim the same side, the more confident one keeps it. Which hand is which stays steady over time thanks to core/sides.ts.
 
 ### Normalization: the key idea
 
@@ -175,7 +184,7 @@ Estimates how fast the value changes; fast change -> high cutoff frequency -> li
 
 ### The decoder state machine
 
-[`src/core/decoder.ts`, line 101](../src/core/decoder.ts#L101)
+[`src/core/decoder.ts`, line 113](../src/core/decoder.ts#L113)
 
 Called for every frame. States: idle (no hands), hold (hands still), moving. Each state triggers a different recognizer.
 
@@ -183,7 +192,7 @@ Called for every frame. States: idle (no hands), hold (hands still), moving. Eac
 
 ### Hysteresis
 
-[`src/core/decoder.ts`, line 129](../src/core/decoder.ts#L129)
+[`src/core/decoder.ts`, line 146](../src/core/decoder.ts#L146)
 
 More motion is needed to START moving than to KEEP moving (threshold vs 0.6 x threshold). This prevents flickering between states when the speed hovers around the threshold.
 
@@ -191,43 +200,59 @@ More motion is needed to START moving than to KEEP moving (threshold vs 0.6 x th
 
 ### Still signs need a stable answer
 
-[`src/core/decoder.ts`, line 162](../src/core/decoder.ts#L162)
+[`src/core/decoder.ts`, line 179](../src/core/decoder.ts#L179)
 
 A word is only written if the same confident answer is held for the hold time (400 ms by default), and not repeated until the hand changes.
 
-### Moving signs: classify the whole movement
+### Moving signs: joining the pieces
 
-[`src/core/decoder.ts`, line 184](../src/core/decoder.ts#L184)
+[`src/core/decoder.ts`, line 208](../src/core/decoder.ts#L208)
 
-When the hands stop or leave, the collected frames form a segment, classified as one sign. The segment is also reported to the built-in ASL model.
+When the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it, and the best match wins. The movement is also reported to the built-in ASL model.
 
 ## 6. Recognition from your own examples
 
 ### Choosing example frames
 
-[`src/core/recognizer.ts`, line 53](../src/core/recognizer.ts#L53)
+[`src/core/recognizer.ts`, line 95](../src/core/recognizer.ts#L95)
 
 From each recorded take of a still sign, keep evenly spaced frames from the middle 60%, skipping the moments the hand arrives and leaves.
 
+### The sign itself, nothing around it
+
+[`src/core/recognizer.ts`, line 90](../src/core/recognizer.ts#L90)
+
+Every movement starts with the hand rising into view and waiting, and ends with waiting and dropping. Kept in an example, those parts make any movement look a little like that sign: the hand rising for ANY sign matched it. So examples and live movements are both cut to the sign itself (trimEntryExit and trimStill in sequence.ts) before they are compared.
+
+> **In class:** Compare like with like: the stored examples and the live input go through exactly the same preprocessing.
+
 ### Automatic thresholds
 
-[`src/core/recognizer.ts`, line 133](../src/core/recognizer.ts#L133)
+[`src/core/recognizer.ts`, line 211](../src/core/recognizer.ts#L211)
 
-Leave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one.
+Leave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one. For a moving sign the typical (median) distance is used, not the largest: a single failed take would otherwise widen the threshold until the sign matched almost everything.
 
-> **In class:** Per-class calibration from intra-class variance, computed instantly, no training needed.
+> **In class:** Per-class calibration from intra-class variance, computed instantly, no training needed. The median is a robust statistic: one outlier cannot move it.
+
+### Leaving out failed takes
+
+[`src/core/recognizer.ts`, line 178](../src/core/recognizer.ts#L178)
+
+A take much further from the others than is typical (twice the median distance), or much shorter (under half the typical length: stopped too early), is left out of recognition, as long as two good takes remain.
+
+> **In class:** Outlier rejection in the training set.
 
 ### Checking against real other signs
 
-[`src/core/recognizer.ts`, line 185](../src/core/recognizer.ts#L185)
+[`src/core/recognizer.ts`, line 260](../src/core/recognizer.ts#L260)
 
-Three takes only show how much YOUR sign varies, not what other signs look like. The 250 real recordings of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it. A test teaches signs and performs 124 unseen real signs: about 0.1% wrong words.
+A few takes only show how much YOUR sign varies, not what other signs look like. The 250 recorded signs of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it.
 
 > **In class:** Open-set calibration with negative examples (a background set), as used in speaker and face verification.
 
 ### k-nearest neighbors
 
-[`src/core/recognizer.ts`, line 196](../src/core/recognizer.ts#L196)
+[`src/core/recognizer.ts`, line 271](../src/core/recognizer.ts#L271)
 
 Distance to every stored frame; each sign is scored by the average of its 3 closest examples.
 
@@ -235,7 +260,7 @@ Distance to every stored frame; each sign is scored by the average of its 3 clos
 
 ### Saying "I don't know"
 
-[`src/core/recognizer.ts`, line 234](../src/core/recognizer.ts#L234)
+[`src/core/recognizer.ts`, line 313](../src/core/recognizer.ts#L313)
 
 Distances become probabilities with a softmax that includes an extra "unknown" option at ratio 1. If no sign is clearly closer than its threshold, "unknown" wins.
 
@@ -254,6 +279,12 @@ Positions become relative to where each hand started (in hand sizes), and the re
 Dynamic programming: cost[i][j] = distance(a_i, b_j) + min(three neighbors). The best alignment lets a slow and a fast version of the same sign match. The band limits how far time can be stretched, which also makes it faster.
 
 > **In class:** DTW was the standard in speech recognition before deep learning, and it needs no training.
+
+### Checking the duration
+
+[`src/core/recognizer.ts`, line 296](../src/core/recognizer.ts#L296)
+
+Resampling to 24 steps hides how long a movement lasted, so a 0.2 s twitch could match a 2 s sign. A movement is only compared with examples lasting between 0.4 and 2.5 times as long as it.
 
 ## 7. The built-in ASL neural network
 
@@ -321,7 +352,7 @@ The sign and its mirror image are both scored and averaged, so left- and right-h
 
 ### Connecting the network to the live stream
 
-[`src/state/engine.ts`, line 581](../src/state/engine.ts#L581)
+[`src/state/engine.ts`, line 587](../src/state/engine.ts#L587)
 
 When the decoder reports a finished movement that your personal library did not recognize, the matching frames are sent to the network. The word is written if its probability passes the threshold.
 
@@ -343,7 +374,7 @@ A letter is written when the same confident guess is held for 350 ms. It can be 
 
 ### Letters in the live loop
 
-[`src/state/engine.ts`, line 529](../src/state/engine.ts#L529)
+[`src/state/engine.ts`, line 535](../src/state/engine.ts#L535)
 
 Only the largest really detected hand, held still and raised (wrist in the upper 85% of the image), is classified. After a letter, movements are not read as whole signs for 1.5 s.
 
@@ -397,25 +428,36 @@ Greedy longest match against every way of writing each sign (English, French, Ar
 
 ### Recording a take
 
-[`src/components/TeachPanel.tsx`, line 75](../src/components/TeachPanel.tsx#L75)
+[`src/components/TeachPanel.tsx`, line 82](../src/components/TeachPanel.tsx#L82)
 
-Countdown, then frames are collected for the chosen duration. Takes without visible hands are flagged so they can be redone.
+Countdown, then frames are collected until the sign is done. A take that reaches the time limit while the hands still move is marked "cut off" and left out: half a sign (often just the hand getting into position) looks like the start of many other signs. Takes without visible hands are flagged so they can be redone.
+
+### When a take is done
+
+[`src/core/teach.ts`, line 29](../src/core/teach.ts#L29)
+
+A take has no fixed length: it ends when the hands go down out of view, or stay still for 1.2 s after moving, or after 4 s at most. A fixed 2-second recording used to cut slower signs in half.
 
 ### Still or moving?
 
-[`src/core/teach.ts`, line 38](../src/core/teach.ts#L38)
+[`src/core/teach.ts`, line 82](../src/core/teach.ts#L82)
 
 A take counts as moving if the wrist travels more than 0.6 hand sizes or the handshape changes noticeably. The majority of takes decides.
 
 ### Warning about similar signs
 
-[`src/core/teach.ts`, line 67](../src/core/teach.ts#L67)
+[`src/core/teach.ts`, line 111](../src/core/teach.ts#L111)
 
 Runs the new examples through a recognizer built from the existing library. If they would be recognized as another sign, the user is warned before saving.
 
 ## Tests
 
 - [`src/core/core.test.ts`](../src/core/core.test.ts): invariance of features, DTW at different speeds, k-NN, rejection of unknown signs, the decoder writing words, sign type detection and conflict warnings, all on synthetic hands.
+- [`src/core/sides.test.ts`](../src/core/sides.test.ts): a hand keeps its side when MediaPipe's label flickers, and recorded frames are repaired.
+- [`src/core/robustness.test.ts`](../src/core/robustness.test.ts): bridging tracking gaps, light measurement, framing advice.
+- [`src/core/learn/realhands.test.ts`](../src/core/learn/realhands.test.ts): teaching signs with REAL hand tracking of 157 real signs (made by [`training/signbank_hands.py`](../training/signbank_hands.py)), performed the way people really do it (raising the hand, pausing, lowering it). A taught sign must not be written for other signs, must be found for itself, and five taught signs must not be confused.
+- [`src/core/learn/falseaccept.test.ts`](../src/core/learn/falseaccept.test.ts): the same question with the 250 recorded signs of Learn mode, from careful to very sloppy takes.
+- [`src/core/learn/learn.test.ts`](../src/core/learn/learn.test.ts): lessons, phrase to signs, letters and sign videos.
 - [`src/core/asl/asl.test.ts`](../src/core/asl/asl.test.ts): the parity test against real recordings exported by the training notebook.
 
 Run them with `npm test`.

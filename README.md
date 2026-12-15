@@ -35,7 +35,11 @@ Everything runs on your own computer. No video is uploaded anywhere.
   - **Moving signs**: a movement over time, recognized even when performed
     faster or slower than when it was taught
 - Teach mode with a countdown, several takes, a preview of each take and a
-  warning when a new sign looks too much like an existing one
+  warning when a new sign looks too much like an existing one. Each take ends
+  by itself when you lower your hands, so a sign is never cut off
+- A taught sign is only written for that sign: other signs, raising or
+  lowering your hands and pauses are not mistaken for it (tested on real hand
+  tracking of 157 real signs, see `src/core/learn/realhands.test.ts`)
 - Learning from corrections: click a wrong word in the caption, pick the right
   sign, and that performance becomes a new example
 - Rejection of random movements (scratching your nose does not write a word)
@@ -76,8 +80,11 @@ npm run preview   # serve the production build
 camera frame
   -> MediaPipe Hand Landmarker (GPU): 21 points per hand
   -> features: points measured from the wrist, divided by hand size
+  -> steady sides: each hand keeps its left/right slot even when MediaPipe's
+     label flickers
   -> One Euro filter: removes jitter without adding lag
-  -> decoder: no hands / holding / moving
+  -> decoder: no hands / holding / moving (a movement that pauses in the
+     middle is joined back together)
   -> recognizer:
        still signs  -> nearest examples (k-nearest neighbors)
        moving signs -> Dynamic Time Warping against each example
@@ -87,7 +94,10 @@ camera frame
 ```
 
 Each sign gets its own acceptance threshold, calibrated automatically from how
-consistent its examples are.
+consistent its examples are. Examples and live movements are compared without
+the hand rising into view, waiting or dropping, and failed takes (stopped too
+early, or unlike the others) are left out, so one bad take cannot make a sign
+match everything.
 
 ## Understanding the code
 
@@ -114,9 +124,10 @@ src/
     learn/              lesson topics, sign videos, recorded signs, phrase to signs
     letters.ts          fingerspelling recognizer and letter decoder
     continuity.ts       bridging short tracking gaps
+    sides.ts            keeping each hand on the same side
     lighting.ts         light measurement and low-light boost
     framing.ts          framing advice
-    core.test.ts        unit tests
+    core.test.ts        unit tests (more next to the code they test)
   state/
     engine.ts           real-time loop: camera to words
     settings.ts         settings and their defaults

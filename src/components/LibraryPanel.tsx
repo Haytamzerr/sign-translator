@@ -1,10 +1,11 @@
 /** The sign library: search, rename, delete, add examples, export and import. */
 
 import { useMemo, useRef, useState } from 'react';
+import { endsMidMovement } from '../core/sequence';
 import { exportLibrary } from '../core/storage';
 import type { Sign } from '../core/types';
 import type { Translate } from '../i18n/strings';
-import { IconDownload, IconEdit, IconPlus, IconSearch, IconTrash, IconUpload } from './icons';
+import { IconAlert, IconDownload, IconEdit, IconPlus, IconSearch, IconTrash, IconUpload } from './icons';
 import { SignThumb } from './SignThumb';
 
 export function LibraryPanel({
@@ -118,6 +119,11 @@ export function LibraryPanel({
                     <span className={`kind kind-${s.kind}`}>{s.kind === 'static' ? t('stillSign') : t('movingSign')}</span>
                     {t('examples', { n: s.samples.length })}
                   </span>
+                  {hasCutTakes(s) && (
+                    <span className="sign-warning">
+                      <IconAlert size={14} /> {t('signCutTakes')}
+                    </span>
+                  )}
                 </div>
                 <div className="sign-actions">
                   <button className="icon-btn small" onClick={() => onAddExamples(s)} aria-label={t('addExamples')} title={t('addExamples')}>
@@ -151,4 +157,12 @@ export function LibraryPanel({
       ))}
     </div>
   );
+}
+
+/**
+ * A moving sign whose examples mostly stop in the middle of the movement
+ * (recorded before takes ended by themselves): it should be taught again.
+ */
+function hasCutTakes(sign: Sign): boolean {
+  return sign.kind === 'dynamic' && sign.samples.filter(endsMidMovement).length * 2 > sign.samples.length;
 }

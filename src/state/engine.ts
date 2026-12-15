@@ -13,6 +13,7 @@
  *
  * Robustness measures (why tracking keeps working in real conditions):
  * - short tracking gaps (motion blur) are bridged, see core/continuity.ts
+ * - each hand keeps its side when MediaPipe's left/right label flickers, see core/sides.ts
  * - in a dark room the tracker receives a brightened frame, see core/lighting.ts
  * - framing advice is shown on screen, see core/framing.ts
  * - if the graphics card or the camera fails, the engine restarts itself
@@ -22,6 +23,7 @@ import type { AslModel } from '../core/asl/model';
 import { compactFrame, type RawFrame } from '../core/asl/features';
 import { SignDecoder, type Commit, type DecoderState } from '../core/decoder';
 import { HandContinuity, type BridgedHand } from '../core/continuity';
+import { SideKeeper } from '../core/sides';
 import { extractFrame, hasHands } from '../core/features';
 import { framingHint, HintDebouncer, type FramingHint } from '../core/framing';
 import { boostFilter, FrameBooster, LightMeter, nextBoostState } from '../core/lighting';
@@ -93,6 +95,8 @@ export class SignEngine {
   private tracker = new HandTracker();
   private smoother = new FrameSmoother();
   private continuity = new HandContinuity();
+  /** Keeps each hand on the same side when MediaPipe's left/right label flickers. */
+  private sides = new SideKeeper();
   private lightMeter = new LightMeter();
   private booster = new FrameBooster();
   private boostActive = false;
@@ -324,6 +328,7 @@ export class SignEngine {
 
     this.smoother.reset();
     this.continuity.reset();
+    this.sides.reset();
     this.decoder.reset();
     this.frameErrors = 0;
     this.running = true;
@@ -431,6 +436,7 @@ export class SignEngine {
       if (this.snapshot.pretrained === 'ready') await this.tracker.enablePose(true);
       this.smoother.reset();
       this.continuity.reset();
+    this.sides.reset();
       this.frameErrors = 0;
     } catch (err) {
       console.error('Tracker could not be rebuilt', err);
@@ -457,7 +463,7 @@ export class SignEngine {
     const detected = this.tracker.detect(source, now);
     const inference = performance.now() - t0;
     const pose = detected.pose;
-    const raw = this.continuity.apply(detected.hands, now, this.settings.numHands);
+    const raw = this.continuity.apply(this.sides.apply(detected.hands, now), now, this.settings.numHands);
 
     const aspect = video.videoWidth / video.videoHeight;
     let frame = extractFrame(raw, aspect, now);

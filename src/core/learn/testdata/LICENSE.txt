@@ -1,0 +1,6 @@
+signbank_hands.bin and signbank_hands.json hold hand landmarks found by
+MediaPipe Hands in videos of ASL Signbank (Haskins Laboratories, Yale
+University), https://aslsignbank.haskins.yale.edu, licensed under
+CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/).
+No images are included, only the points of the hands. Made by
+training/signbank_hands.py; same license as the videos.

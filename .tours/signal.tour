@@ -7,7 +7,7 @@
       "file": "docs/CODE_GUIDE.md",
       "line": 1,
       "title": "Welcome",
-      "description": "This tour follows the data from the camera to the words on screen, in about 40 stops. Use the arrows (or Ctrl+Right) to move between steps. The same explanations are in docs/CODE_GUIDE.md."
+      "description": "This tour follows the data from the camera to the words on screen, in 58 stops. Use the arrows (or Ctrl+Right) to move between steps. The same explanations are in docs/CODE_GUIDE.md."
     },
     {
       "file": "src/main.tsx",
@@ -35,19 +35,19 @@
     },
     {
       "file": "src/state/engine.ts",
-      "line": 278,
+      "line": 282,
       "title": "Starting the camera",
       "description": "**2. The real-time loop**\n\nAsks the browser for the webcam (getUserMedia) at 640x480 or 1280x720, 30 fps, then loads the hand tracker and starts the loop. Camera errors are translated into clear messages (blocked, missing, busy)."
     },
     {
       "file": "src/state/engine.ts",
-      "line": 387,
+      "line": 392,
       "title": "One step per camera frame",
       "description": "**2. The real-time loop**\n\nrequestVideoFrameCallback fires exactly once per NEW camera frame. Using it instead of a timer means no frame is processed twice and none is waited for.\n\n**In class:** Synchronizing processing with frame arrival minimizes latency: this is the \"no delay\" requirement."
     },
     {
       "file": "src/state/engine.ts",
-      "line": 444,
+      "line": 450,
       "title": "The whole pipeline for one frame",
       "description": "**2. The real-time loop**\n\nRead top to bottom: detect hands (and body) -> build normalized features -> smooth -> decoder decides if a sign happened -> words are committed -> skeleton drawn -> speed measured. React only receives a summary 10 times per second.\n\n**In class:** This function is the pipeline diagram from the slides, in code."
     },
@@ -82,8 +82,14 @@
       "description": "**3. Perception: from pixels to points**\n\nA hand lost for up to 150 ms (about 4 frames, typically motion blur) is kept at its last position, drawn faded. A hand that reappears under the other left/right label is not duplicated.\n\n**In class:** Temporal coherence: objects do not vanish between two frames, so short detection failures are filled in from the past."
     },
     {
+      "file": "src/core/sides.ts",
+      "line": 36,
+      "title": "Keeping each hand on its side",
+      "description": "**3. Perception: from pixels to points**\n\nMediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots, and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is; the label decides only for a new hand, or after disagreeing for about 8 frames in a row. Signs saved before this fix are repaired the same way when loaded (steadySlots).\n\n**In class:** Data association, as in multi-object tracking: detections are matched to existing tracks by distance (greedy nearest neighbor) instead of trusting a label computed again in every frame."
+    },
+    {
       "file": "src/state/engine.ts",
-      "line": 420,
+      "line": 425,
       "title": "Self-repair",
       "description": "**3. Perception: from pixels to points**\n\nIf 8 frames fail in a row (graphics card reset after sleep, driver problem), the tracker is rebuilt. A second failure within a minute switches to the processor."
     },
@@ -97,7 +103,7 @@
       "file": "src/core/features.ts",
       "line": 26,
       "title": "Two hand slots",
-      "description": "**4. Representation: from points to features**\n\nEach frame has slot 0 (signer's right hand) and slot 1 (left hand). If both hands claim the same side, the more confident one keeps it."
+      "description": "**4. Representation: from points to features**\n\nEach frame has slot 0 (signer's right hand) and slot 1 (left hand). If both hands claim the same side, the more confident one keeps it. Which hand is which stays steady over time thanks to core/sides.ts."
     },
     {
       "file": "src/core/features.ts",
@@ -131,55 +137,67 @@
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 101,
+      "line": 113,
       "title": "The decoder state machine",
       "description": "**5. Time: when does a sign happen?**\n\nCalled for every frame. States: idle (no hands), hold (hands still), moving. Each state triggers a different recognizer.\n\n**In class:** Temporal segmentation of a continuous stream: there is no start button in real signing."
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 129,
+      "line": 146,
       "title": "Hysteresis",
       "description": "**5. Time: when does a sign happen?**\n\nMore motion is needed to START moving than to KEEP moving (threshold vs 0.6 x threshold). This prevents flickering between states when the speed hovers around the threshold.\n\n**In class:** Same idea as a Schmitt trigger in electronics, or the two thresholds of the Canny edge detector."
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 162,
+      "line": 179,
       "title": "Still signs need a stable answer",
       "description": "**5. Time: when does a sign happen?**\n\nA word is only written if the same confident answer is held for the hold time (400 ms by default), and not repeated until the hand changes."
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 184,
-      "title": "Moving signs: classify the whole movement",
-      "description": "**5. Time: when does a sign happen?**\n\nWhen the hands stop or leave, the collected frames form a segment, classified as one sign. The segment is also reported to the built-in ASL model."
+      "line": 208,
+      "title": "Moving signs: joining the pieces",
+      "description": "**5. Time: when does a sign happen?**\n\nWhen the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it, and the best match wins. The movement is also reported to the built-in ASL model."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 53,
+      "line": 95,
       "title": "Choosing example frames",
       "description": "**6. Recognition from your own examples**\n\nFrom each recorded take of a still sign, keep evenly spaced frames from the middle 60%, skipping the moments the hand arrives and leaves."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 133,
+      "line": 90,
+      "title": "The sign itself, nothing around it",
+      "description": "**6. Recognition from your own examples**\n\nEvery movement starts with the hand rising into view and waiting, and ends with waiting and dropping. Kept in an example, those parts make any movement look a little like that sign: the hand rising for ANY sign matched it. So examples and live movements are both cut to the sign itself (trimEntryExit and trimStill in sequence.ts) before they are compared.\n\n**In class:** Compare like with like: the stored examples and the live input go through exactly the same preprocessing."
+    },
+    {
+      "file": "src/core/recognizer.ts",
+      "line": 211,
       "title": "Automatic thresholds",
-      "description": "**6. Recognition from your own examples**\n\nLeave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one.\n\n**In class:** Per-class calibration from intra-class variance, computed instantly, no training needed."
+      "description": "**6. Recognition from your own examples**\n\nLeave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one. For a moving sign the typical (median) distance is used, not the largest: a single failed take would otherwise widen the threshold until the sign matched almost everything.\n\n**In class:** Per-class calibration from intra-class variance, computed instantly, no training needed. The median is a robust statistic: one outlier cannot move it."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 185,
+      "line": 178,
+      "title": "Leaving out failed takes",
+      "description": "**6. Recognition from your own examples**\n\nA take much further from the others than is typical (twice the median distance), or much shorter (under half the typical length: stopped too early), is left out of recognition, as long as two good takes remain.\n\n**In class:** Outlier rejection in the training set."
+    },
+    {
+      "file": "src/core/recognizer.ts",
+      "line": 260,
       "title": "Checking against real other signs",
-      "description": "**6. Recognition from your own examples**\n\nThree takes only show how much YOUR sign varies, not what other signs look like. The 250 real recordings of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it. A test teaches signs and performs 124 unseen real signs: about 0.1% wrong words.\n\n**In class:** Open-set calibration with negative examples (a background set), as used in speaker and face verification."
+      "description": "**6. Recognition from your own examples**\n\nA few takes only show how much YOUR sign varies, not what other signs look like. The 250 recorded signs of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it.\n\n**In class:** Open-set calibration with negative examples (a background set), as used in speaker and face verification."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 196,
+      "line": 271,
       "title": "k-nearest neighbors",
       "description": "**6. Recognition from your own examples**\n\nDistance to every stored frame; each sign is scored by the average of its 3 closest examples.\n\n**In class:** k-NN is the simplest classifier and perfect for few-shot learning: adding a sign is just storing examples."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 234,
+      "line": 313,
       "title": "Saying \"I don't know\"",
       "description": "**6. Recognition from your own examples**\n\nDistances become probabilities with a softmax that includes an extra \"unknown\" option at ratio 1. If no sign is clearly closer than its threshold, \"unknown\" wins.\n\n**In class:** Open-set recognition: a classifier must be able to reject inputs that belong to no class."
     },
@@ -194,6 +212,12 @@
       "line": 95,
       "title": "Dynamic Time Warping",
       "description": "**6. Recognition from your own examples**\n\nDynamic programming: cost[i][j] = distance(a_i, b_j) + min(three neighbors). The best alignment lets a slow and a fast version of the same sign match. The band limits how far time can be stretched, which also makes it faster.\n\n**In class:** DTW was the standard in speech recognition before deep learning, and it needs no training."
+    },
+    {
+      "file": "src/core/recognizer.ts",
+      "line": 296,
+      "title": "Checking the duration",
+      "description": "**6. Recognition from your own examples**\n\nResampling to 24 steps hides how long a movement lasted, so a 0.2 s twitch could match a 2 s sign. A movement is only compared with examples lasting between 0.4 and 2.5 times as long as it."
     },
     {
       "file": "training/train_asl.py",
@@ -251,7 +275,7 @@
     },
     {
       "file": "src/state/engine.ts",
-      "line": 581,
+      "line": 587,
       "title": "Connecting the network to the live stream",
       "description": "**7. The built-in ASL neural network**\n\nWhen the decoder reports a finished movement that your personal library did not recognize, the matching frames are sent to the network. The word is written if its probability passes the threshold."
     },
@@ -269,7 +293,7 @@
     },
     {
       "file": "src/state/engine.ts",
-      "line": 529,
+      "line": 535,
       "title": "Letters in the live loop",
       "description": "**8. Fingerspelling**\n\nOnly the largest really detected hand, held still and raised (wrist in the upper 85% of the image), is classified. After a letter, movements are not read as whole signs for 1.5 s."
     },
@@ -311,19 +335,25 @@
     },
     {
       "file": "src/components/TeachPanel.tsx",
-      "line": 75,
+      "line": 82,
       "title": "Recording a take",
-      "description": "**10. Teaching new signs**\n\nCountdown, then frames are collected for the chosen duration. Takes without visible hands are flagged so they can be redone."
+      "description": "**10. Teaching new signs**\n\nCountdown, then frames are collected until the sign is done. A take that reaches the time limit while the hands still move is marked \"cut off\" and left out: half a sign (often just the hand getting into position) looks like the start of many other signs. Takes without visible hands are flagged so they can be redone."
     },
     {
       "file": "src/core/teach.ts",
-      "line": 38,
+      "line": 29,
+      "title": "When a take is done",
+      "description": "**10. Teaching new signs**\n\nA take has no fixed length: it ends when the hands go down out of view, or stay still for 1.2 s after moving, or after 4 s at most. A fixed 2-second recording used to cut slower signs in half."
+    },
+    {
+      "file": "src/core/teach.ts",
+      "line": 82,
       "title": "Still or moving?",
       "description": "**10. Teaching new signs**\n\nA take counts as moving if the wrist travels more than 0.6 hand sizes or the handshape changes noticeably. The majority of takes decides."
     },
     {
       "file": "src/core/teach.ts",
-      "line": 67,
+      "line": 111,
       "title": "Warning about similar signs",
       "description": "**10. Teaching new signs**\n\nRuns the new examples through a recognizer built from the existing library. If they would be recognized as another sign, the user is warned before saving."
     }
