@@ -137,8 +137,9 @@ export class SignDecoder {
     }
 
     // A sign never continues after the hands were out of view for a while
-    // (a shorter gap is the tracker losing a fast hand).
-    if (prev && frame.t - this.lastHandsAt > HANDS_GONE_MS) this.pieces = [];
+    // (a shorter gap is the tracker losing a fast hand). A sign can start
+    // the moment the hands appear, so that moment is a possible start too.
+    if (frame.t - this.lastHandsAt > HANDS_GONE_MS) this.pieces = [frame.t];
     this.lastHandsAt = frame.t;
 
     // Hysteresis: it takes more motion to start "moving" than to stay moving.
@@ -214,8 +215,11 @@ export class SignDecoder {
     }
     if (segment.length === 0) return null;
     const last = segment[segment.length - 1]!;
-    this.pieces.push(segment[0]!.t);
-    this.pieces = this.pieces.filter((t) => t > this.usedUntil && last.t - t <= MAX_SEGMENT_MS).slice(-MAX_PIECES);
+    if (!this.pieces.includes(segment[0]!.t)) this.pieces.push(segment[0]!.t);
+    this.pieces = this.pieces
+      .filter((t) => t > this.usedUntil && last.t - t <= MAX_SEGMENT_MS)
+      .sort((a, b) => a - b)
+      .slice(-MAX_PIECES);
     if (!this.recognizer.hasDynamic) return null;
 
     let best: { candidates: Candidate[]; frames: Frame[] } | null = null;

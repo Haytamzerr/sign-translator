@@ -8,7 +8,7 @@
 
 import { frameShapeDistance, hasHands, mirrorFrame } from './features';
 import { dtw, toSequence, trimEntryExit, trimStill, type SeqStep } from './sequence';
-import { steadySlots } from './sides';
+import { oneHandInSlot0, steadySlots } from './sides';
 import type { Candidate, Frame, Sign, SignKind } from './types';
 
 export interface RecognizerOptions {
@@ -137,7 +137,8 @@ export class Recognizer {
    * Gives the recognizer real recordings of other signs, used to keep each
    * taught sign's threshold tight enough that those are not mistaken for it.
    */
-  setBackground(recordings: Frame[][]): void {
+  setBackground(all: Frame[][]): void {
+    const recordings = all.map(oneHandInSlot0);
     this.backgroundSeqs = recordings.filter((r) => r.length >= 4).map((r) => toSequence(r));
     // Still handshapes: the start, middle and end of each recording.
     this.backgroundFrames = recordings.flatMap((r) => [0.15, 0.5, 0.85].map((q) => r[Math.floor((r.length - 1) * q)]!));
@@ -154,14 +155,14 @@ export class Recognizer {
       sign.samples.forEach((stored, index) => {
         // Signs taught before the side fix may have the hand jumping between slots.
         const sample = steadySlots(stored);
-        const variants = this.options.eitherHand ? [sample, sample.map(mirrorFrame)] : [sample];
+        const variants = (this.options.eitherHand ? [sample, sample.map(mirrorFrame)] : [sample]).map(oneHandInSlot0);
         for (const v of variants) {
           if (sign.kind === 'static') {
             for (const frame of staticKeyFrames(v)) this.prototypes.push({ sign, sample: index, frame });
           } else if (v.some(hasHands)) {
             const c = signCore(v);
             const core = c.length >= 4 ? c : v.filter(hasHands);
-            this.templates.push({ sign, sample: index, seq: toSequence(core), ms: duration(core), mirrored: v !== sample });
+            this.templates.push({ sign, sample: index, seq: toSequence(core), ms: duration(core), mirrored: v !== variants[0] });
           }
         }
       });
@@ -268,8 +269,9 @@ export class Recognizer {
   }
 
   /** Recognizes a held handshape from a single frame. */
-  classifyStatic(frame: Frame): Candidate[] {
-    if (!hasHands(frame) || this.prototypes.length === 0) return [];
+  classifyStatic(input: Frame): Candidate[] {
+    if (!hasHands(input) || this.prototypes.length === 0) return [];
+    const frame = oneHandInSlot0([input])[0]!;
     const perSign = new Map<string, { sign: Sign; distances: number[] }>();
     for (const p of this.prototypes) {
       const d = frameShapeDistance(frame, p.frame);
@@ -287,7 +289,7 @@ export class Recognizer {
 
   /** Recognizes a moving sign from a segment of frames. */
   classifyDynamic(frames: Frame[]): Candidate[] {
-    const withHands = signCore(frames);
+    const withHands = signCore(oneHandInSlot0(frames));
     if (withHands.length < 4 || this.templates.length === 0) return [];
     const seq = toSequence(withHands);
     const ms = duration(withHands);

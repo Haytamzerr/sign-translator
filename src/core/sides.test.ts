@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { extractFrame } from './features';
-import { SideKeeper, steadySlots } from './sides';
+import { oneHandInSlot0, SideKeeper, steadySlots } from './sides';
 import type { Frame, RawHand } from './types';
 
 /** A hand at (x, y) with a simple open shape. */
@@ -39,5 +39,14 @@ describe('hand sides', () => {
     const raw = labels.map((side, i) => extractFrame([hand(0.5 + i * 0.01, 0.5, side)], 1, i * 33));
     expect(raw.map(slots).join(',')).toBe('R,R,L,L,R');
     expect(steadySlots(raw).map(slots).join(',')).toBe('R,R,R,R,R');
+  });
+
+  it('puts a one-handed movement in the same slot, whatever its labels', () => {
+    const labels: RawHand['side'][] = ['Left', 'Left', 'Right', 'Right', 'Right'];
+    const raw = labels.map((side, i) => extractFrame([hand(0.5 + i * 0.01, 0.5, side)], 1, i * 33));
+    expect(oneHandInSlot0(raw).map(slots).join(',')).toBe('R,R,R,R,R');
+    // Two hands most of the time: left as it is.
+    const both = [0, 1, 2].map((i) => extractFrame([hand(0.3, 0.5, 'Right'), hand(0.7, 0.5, 'Left')], 1, i * 33));
+    expect(oneHandInSlot0(both).map(slots).join(',')).toBe('RL,RL,RL');
   });
 });

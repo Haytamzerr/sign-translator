@@ -125,3 +125,33 @@ export function steadySlots(frames: Frame[]): Frame[] {
     return hands === frame.hands ? frame : { t: frame.t, hands };
   });
 }
+
+/** Share of frames with two hands below which a recording counts as one-handed. */
+const ONE_HANDED_SHARE = 0.2;
+
+/**
+ * For a one-handed movement, which slot the hand sits in says nothing: the
+ * slot only comes from MediaPipe's left/right label, which is often wrong at
+ * first or turns over in the middle of a sign. The handshape itself already
+ * shows which hand it is (a left hand is a mirror image of a right hand).
+ * So when a recording is one-handed, its hand always goes to slot 0, and a
+ * stray second hand seen for a moment is dropped (the one closer to where the
+ * hand just was is kept). Two-handed recordings are left as they are.
+ */
+export function oneHandInSlot0(frames: Frame[]): Frame[] {
+  const shown = frames.filter((f) => f.hands[0] || f.hands[1]);
+  const both = shown.filter((f) => f.hands[0] && f.hands[1]).length;
+  if (shown.length === 0 || both > shown.length * ONE_HANDED_SHARE) return frames;
+  let last: [number, number] | null = null;
+  return frames.map((frame) => {
+    const [a, b] = frame.hands;
+    let hand = a ?? b;
+    if (a && b && last) {
+      const da = Math.hypot(a.pos[0] - last[0], a.pos[1] - last[1]);
+      const db = Math.hypot(b.pos[0] - last[0], b.pos[1] - last[1]);
+      hand = da <= db ? a : b;
+    }
+    if (hand) last = hand.pos;
+    return hand === frame.hands[0] && !frame.hands[1] ? frame : { t: frame.t, hands: [hand, null] };
+  });
+}

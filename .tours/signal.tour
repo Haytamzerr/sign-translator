@@ -85,7 +85,7 @@
       "file": "src/core/sides.ts",
       "line": 36,
       "title": "Keeping each hand on its side",
-      "description": "**3. Perception: from pixels to points**\n\nMediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots, and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is; the label decides only for a new hand, or after disagreeing for about 8 frames in a row. Signs saved before this fix are repaired the same way when loaded (steadySlots).\n\n**In class:** Data association, as in multi-object tracking: detections are matched to existing tracks by distance (greedy nearest neighbor) instead of trusting a label computed again in every frame."
+      "description": "**3. Perception: from pixels to points**\n\nMediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames, and on a webcam picture that is not mirrored the label is the opposite hand. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is. And when a movement uses one hand, its slot says nothing at all (the handshape already shows which hand it is), so one-handed movements are always put in slot 0 before comparing (oneHandInSlot0). Signs saved before this fix are repaired when loaded.\n\n**In class:** Data association, as in multi-object tracking: detections are matched to existing tracks by distance (greedy nearest neighbor) instead of trusting a label computed again in every frame."
     },
     {
       "file": "src/state/engine.ts",
@@ -143,21 +143,21 @@
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 146,
+      "line": 147,
       "title": "Hysteresis",
       "description": "**5. Time: when does a sign happen?**\n\nMore motion is needed to START moving than to KEEP moving (threshold vs 0.6 x threshold). This prevents flickering between states when the speed hovers around the threshold.\n\n**In class:** Same idea as a Schmitt trigger in electronics, or the two thresholds of the Canny edge detector."
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 179,
+      "line": 180,
       "title": "Still signs need a stable answer",
       "description": "**5. Time: when does a sign happen?**\n\nA word is only written if the same confident answer is held for the hold time (400 ms by default), and not repeated until the hand changes."
     },
     {
       "file": "src/core/decoder.ts",
-      "line": 208,
+      "line": 209,
       "title": "Moving signs: joining the pieces",
-      "description": "**5. Time: when does a sign happen?**\n\nWhen the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it, and the best match wins. The movement is also reported to the built-in ASL model."
+      "description": "**5. Time: when does a sign happen?**\n\nWhen the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it (and with everything since the hands appeared), and the best match wins. The movement is also reported to the built-in ASL model."
     },
     {
       "file": "src/core/recognizer.ts",
@@ -173,31 +173,31 @@
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 211,
+      "line": 212,
       "title": "Automatic thresholds",
       "description": "**6. Recognition from your own examples**\n\nLeave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one. For a moving sign the typical (median) distance is used, not the largest: a single failed take would otherwise widen the threshold until the sign matched almost everything.\n\n**In class:** Per-class calibration from intra-class variance, computed instantly, no training needed. The median is a robust statistic: one outlier cannot move it."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 178,
+      "line": 179,
       "title": "Leaving out failed takes",
       "description": "**6. Recognition from your own examples**\n\nA take much further from the others than is typical (twice the median distance), or much shorter (under half the typical length: stopped too early), is left out of recognition, as long as two good takes remain.\n\n**In class:** Outlier rejection in the training set."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 260,
+      "line": 261,
       "title": "Checking against real other signs",
       "description": "**6. Recognition from your own examples**\n\nA few takes only show how much YOUR sign varies, not what other signs look like. The 250 recorded signs of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it.\n\n**In class:** Open-set calibration with negative examples (a background set), as used in speaker and face verification."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 271,
+      "line": 272,
       "title": "k-nearest neighbors",
       "description": "**6. Recognition from your own examples**\n\nDistance to every stored frame; each sign is scored by the average of its 3 closest examples.\n\n**In class:** k-NN is the simplest classifier and perfect for few-shot learning: adding a sign is just storing examples."
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 313,
+      "line": 315,
       "title": "Saying \"I don't know\"",
       "description": "**6. Recognition from your own examples**\n\nDistances become probabilities with a softmax that includes an extra \"unknown\" option at ratio 1. If no sign is clearly closer than its threshold, \"unknown\" wins.\n\n**In class:** Open-set recognition: a classifier must be able to reject inputs that belong to no class."
     },
@@ -215,7 +215,7 @@
     },
     {
       "file": "src/core/recognizer.ts",
-      "line": 296,
+      "line": 298,
       "title": "Checking the duration",
       "description": "**6. Recognition from your own examples**\n\nResampling to 24 steps hides how long a movement lasted, so a 0.2 s twitch could match a 2 s sign. A movement is only compared with examples lasting between 0.4 and 2.5 times as long as it."
     },
@@ -341,19 +341,19 @@
     },
     {
       "file": "src/core/teach.ts",
-      "line": 29,
+      "line": 30,
       "title": "When a take is done",
       "description": "**10. Teaching new signs**\n\nA take has no fixed length: it ends when the hands go down out of view, or stay still for 1.2 s after moving, or after 4 s at most. A fixed 2-second recording used to cut slower signs in half."
     },
     {
       "file": "src/core/teach.ts",
-      "line": 82,
+      "line": 83,
       "title": "Still or moving?",
       "description": "**10. Teaching new signs**\n\nA take counts as moving if the wrist travels more than 0.6 hand sizes or the handshape changes noticeably. The majority of takes decides."
     },
     {
       "file": "src/core/teach.ts",
-      "line": 111,
+      "line": 112,
       "title": "Warning about similar signs",
       "description": "**10. Teaching new signs**\n\nRuns the new examples through a recognizer built from the existing library. If they would be recognized as another sign, the user is warned before saving."
     }

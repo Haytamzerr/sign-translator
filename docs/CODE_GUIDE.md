@@ -122,7 +122,7 @@ A hand lost for up to 150 ms (about 4 frames, typically motion blur) is kept at 
 
 [`src/core/sides.ts`, line 36](../src/core/sides.ts#L36)
 
-MediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots, and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is; the label decides only for a new hand, or after disagreeing for about 8 frames in a row. Signs saved before this fix are repaired the same way when loaded (steadySlots).
+MediaPipe's left/right label often flickers: one hand can be called Right, Left, Right in consecutive frames, and on a webcam picture that is not mirrored the label is the opposite hand. The right hand goes to slot 0 and the left hand to slot 1, so the hand would jump between slots and two takes of the same sign would look unrelated (which made a taught sign accept almost anything). Each hand keeps the side it had in the previous frame, found by where it is. And when a movement uses one hand, its slot says nothing at all (the handshape already shows which hand it is), so one-handed movements are always put in slot 0 before comparing (oneHandInSlot0). Signs saved before this fix are repaired when loaded.
 
 > **In class:** Data association, as in multi-object tracking: detections are matched to existing tracks by distance (greedy nearest neighbor) instead of trusting a label computed again in every frame.
 
@@ -192,7 +192,7 @@ Called for every frame. States: idle (no hands), hold (hands still), moving. Eac
 
 ### Hysteresis
 
-[`src/core/decoder.ts`, line 146](../src/core/decoder.ts#L146)
+[`src/core/decoder.ts`, line 147](../src/core/decoder.ts#L147)
 
 More motion is needed to START moving than to KEEP moving (threshold vs 0.6 x threshold). This prevents flickering between states when the speed hovers around the threshold.
 
@@ -200,15 +200,15 @@ More motion is needed to START moving than to KEEP moving (threshold vs 0.6 x th
 
 ### Still signs need a stable answer
 
-[`src/core/decoder.ts`, line 179](../src/core/decoder.ts#L179)
+[`src/core/decoder.ts`, line 180](../src/core/decoder.ts#L180)
 
 A word is only written if the same confident answer is held for the hold time (400 ms by default), and not repeated until the hand changes.
 
 ### Moving signs: joining the pieces
 
-[`src/core/decoder.ts`, line 208](../src/core/decoder.ts#L208)
+[`src/core/decoder.ts`, line 209](../src/core/decoder.ts#L209)
 
-When the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it, and the best match wins. The movement is also reported to the built-in ASL model.
+When the hands stop or leave, the collected frames form a movement. A sign often slows down in the middle (a repeated movement, a change of direction), which splits it into pieces here. So the movement that just ended is checked alone and joined with up to 8 movements just before it (and with everything since the hands appeared), and the best match wins. The movement is also reported to the built-in ASL model.
 
 ## 6. Recognition from your own examples
 
@@ -228,7 +228,7 @@ Every movement starts with the hand rising into view and waiting, and ends with 
 
 ### Automatic thresholds
 
-[`src/core/recognizer.ts`, line 211](../src/core/recognizer.ts#L211)
+[`src/core/recognizer.ts`, line 212](../src/core/recognizer.ts#L212)
 
 Leave-one-out: compare each example with the other examples of the same sign. Consistent signs get a strict threshold, looser signs a wider one. For a moving sign the typical (median) distance is used, not the largest: a single failed take would otherwise widen the threshold until the sign matched almost everything.
 
@@ -236,7 +236,7 @@ Leave-one-out: compare each example with the other examples of the same sign. Co
 
 ### Leaving out failed takes
 
-[`src/core/recognizer.ts`, line 178](../src/core/recognizer.ts#L178)
+[`src/core/recognizer.ts`, line 179](../src/core/recognizer.ts#L179)
 
 A take much further from the others than is typical (twice the median distance), or much shorter (under half the typical length: stopped too early), is left out of recognition, as long as two good takes remain.
 
@@ -244,7 +244,7 @@ A take much further from the others than is typical (twice the median distance),
 
 ### Checking against real other signs
 
-[`src/core/recognizer.ts`, line 260](../src/core/recognizer.ts#L260)
+[`src/core/recognizer.ts`, line 261](../src/core/recognizer.ts#L261)
 
 A few takes only show how much YOUR sign varies, not what other signs look like. The 250 recorded signs of Learn mode serve as negative examples: each taught sign's threshold is kept at 80% of its distance to the 5th closest real sign, so real other signs stay outside it.
 
@@ -252,7 +252,7 @@ A few takes only show how much YOUR sign varies, not what other signs look like.
 
 ### k-nearest neighbors
 
-[`src/core/recognizer.ts`, line 271](../src/core/recognizer.ts#L271)
+[`src/core/recognizer.ts`, line 272](../src/core/recognizer.ts#L272)
 
 Distance to every stored frame; each sign is scored by the average of its 3 closest examples.
 
@@ -260,7 +260,7 @@ Distance to every stored frame; each sign is scored by the average of its 3 clos
 
 ### Saying "I don't know"
 
-[`src/core/recognizer.ts`, line 313](../src/core/recognizer.ts#L313)
+[`src/core/recognizer.ts`, line 315](../src/core/recognizer.ts#L315)
 
 Distances become probabilities with a softmax that includes an extra "unknown" option at ratio 1. If no sign is clearly closer than its threshold, "unknown" wins.
 
@@ -282,7 +282,7 @@ Dynamic programming: cost[i][j] = distance(a_i, b_j) + min(three neighbors). The
 
 ### Checking the duration
 
-[`src/core/recognizer.ts`, line 296](../src/core/recognizer.ts#L296)
+[`src/core/recognizer.ts`, line 298](../src/core/recognizer.ts#L298)
 
 Resampling to 24 steps hides how long a movement lasted, so a 0.2 s twitch could match a 2 s sign. A movement is only compared with examples lasting between 0.4 and 2.5 times as long as it.
 
@@ -434,19 +434,19 @@ Countdown, then frames are collected until the sign is done. A take that reaches
 
 ### When a take is done
 
-[`src/core/teach.ts`, line 29](../src/core/teach.ts#L29)
+[`src/core/teach.ts`, line 30](../src/core/teach.ts#L30)
 
 A take has no fixed length: it ends when the hands go down out of view, or stay still for 1.2 s after moving, or after 4 s at most. A fixed 2-second recording used to cut slower signs in half.
 
 ### Still or moving?
 
-[`src/core/teach.ts`, line 82](../src/core/teach.ts#L82)
+[`src/core/teach.ts`, line 83](../src/core/teach.ts#L83)
 
 A take counts as moving if the wrist travels more than 0.6 hand sizes or the handshape changes noticeably. The majority of takes decides.
 
 ### Warning about similar signs
 
-[`src/core/teach.ts`, line 111](../src/core/teach.ts#L111)
+[`src/core/teach.ts`, line 112](../src/core/teach.ts#L112)
 
 Runs the new examples through a recognizer built from the existing library. If they would be recognized as another sign, the user is warned before saving.
 

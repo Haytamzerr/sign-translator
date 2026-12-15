@@ -5,6 +5,7 @@
 
 import { frameShapeDistance, hasHands, motionBetween } from './features';
 import { Recognizer, staticKeyFrames } from './recognizer';
+import { oneHandInSlot0 } from './sides';
 import { trimEmpty, trimEntryExit, trimStill } from './sequence';
 import type { Frame, Sign, SignKind } from './types';
 
@@ -62,7 +63,7 @@ export { trimEmpty, trimEntryExit } from './sequence';
  * (in hand sizes) and the largest handshape change from the first frame.
  */
 export function measureMovement(frames: Frame[]): { travel: number; shapeChange: number } {
-  const withHands = frames.filter(hasHands);
+  const withHands = oneHandInSlot0(frames).filter(hasHands);
   const first = withHands[0];
   if (!first) return { travel: 0, shapeChange: 0 };
   let travel = 0;
